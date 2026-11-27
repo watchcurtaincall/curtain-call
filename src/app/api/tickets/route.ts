@@ -74,23 +74,42 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Supabase service client not configured' }, { status: 500 });
   }
 
-  // Session verification to prevent unauthorized ticket injection
-  const verifiedUser = await verifyUserSession(request);
-  const adminSecret = request.headers.get('x-admin-secret');
-  const systemSecret = process.env.ADMIN_SECRET || process.env.CRON_SECRET;
-  const isAdmin = adminSecret && systemSecret && adminSecret === systemSecret;
-
-  if (!verifiedUser && !isAdmin) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
   try {
     const ticket = await request.json();
     if (!ticket || !ticket.id) {
       return NextResponse.json({ error: 'Missing ticket object or ID' }, { status: 400 });
     }
 
-    if (!isAdmin && verifiedUser && ticket.buyer_email?.toLowerCase() !== verifiedUser.email) {
+    // Session verification to prevent unauthorized ticket injection
+    const verifiedUser = await verifyUserSession(request);
+    const adminSecret = request.headers.get('x-admin-secret');
+    const systemSecret = process.env.ADMIN_SECRET || process.env.CRON_SECRET;
+    const isAdmin = adminSecret && systemSecret && adminSecret === systemSecret;
+
+    let guestVerified = false;
+    if (!verifiedUser && !isAdmin && ticket.reference) {
+      const paystackSecret = process.env.PAYSTACK_SECRET_KEY;
+      if (paystackSecret) {
+        try {
+          const cleanRef = String(ticket.reference).split('-')[0];
+          const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${cleanRef}`, {
+            headers: { 'Authorization': `Bearer ${paystackSecret}` }
+          });
+          const verifyJson = await verifyRes.json();
+          if (verifyJson.status && verifyJson.data?.status === 'success') {
+            guestVerified = true;
+          }
+        } catch (e) {
+          console.error('[API Tickets] Guest Paystack verification error:', e);
+        }
+      }
+    }
+
+    if (!verifiedUser && !isAdmin && !guestVerified) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!isAdmin && !guestVerified && verifiedUser && ticket.buyer_email?.toLowerCase() !== verifiedUser.email) {
       return NextResponse.json({ error: 'Forbidden: Cannot create tickets for other accounts' }, { status: 403 });
     }
 

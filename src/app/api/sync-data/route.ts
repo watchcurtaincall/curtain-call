@@ -239,11 +239,6 @@ export async function POST(request: Request) {
   }
 
   try {
-    const verifiedUser = await verifyUserSession(request);
-    if (!verifiedUser) {
-      return NextResponse.json({ error: 'Unauthorized: Session missing or invalid' }, { status: 401 });
-    }
-
     const body = await request.json();
     const { table, dbItem } = body;
 
@@ -251,7 +246,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing table or dbItem parameter' }, { status: 400 });
     }
 
-    const verifiedEmail = verifiedUser.email;
+    const verifiedUser = await verifyUserSession(request);
+
+    // Allow guest ticket purchase sync if authenticated or verified with Paystack
+    let guestVerified = false;
+    if (!verifiedUser && table === 'tickets' && dbItem?.reference) {
+      const paystackSecret = process.env.PAYSTACK_SECRET_KEY;
+      if (paystackSecret) {
+        try {
+          const cleanRef = String(dbItem.reference).split('-')[0];
+          const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${cleanRef}`, {
+            headers: { 'Authorization': `Bearer ${paystackSecret}` }
+          });
+          const verifyJson = await verifyRes.json();
+          if (verifyJson.status && verifyJson.data?.status === 'success') {
+            guestVerified = true;
+          }
+        } catch (e) {
+          console.error('[API Sync] Guest ticket Paystack verification error:', e);
+        }
+      }
+    }
+
+    if (!verifiedUser && !guestVerified) {
+      return NextResponse.json({ error: 'Unauthorized: Session missing or invalid' }, { status: 401 });
+    }
+
+    const verifiedEmail = verifiedUser?.email || dbItem.buyer_email?.toLowerCase();
     const verifiedIsAdmin = verifiedEmail === 'watchcurtaincall@gmail.com';
 
     if (!verifiedIsAdmin) {
@@ -291,7 +312,7 @@ export async function POST(request: Request) {
           }
         }
       } else if (table === 'tickets') {
-        if (dbItem.buyer_email?.toLowerCase() !== verifiedEmail) {
+        if (!guestVerified && dbItem.buyer_email?.toLowerCase() !== verifiedEmail) {
           return NextResponse.json({ error: 'Unauthorized: buyer_email must match your logged in email' }, { status: 403 });
         }
         if (dbItem.id) {
@@ -300,7 +321,7 @@ export async function POST(request: Request) {
             .select('buyer_email')
             .eq('id', dbItem.id)
             .maybeSingle();
-          if (existing && existing.buyer_email?.toLowerCase() !== verifiedEmail) {
+          if (!guestVerified && existing && existing.buyer_email?.toLowerCase() !== verifiedEmail) {
             return NextResponse.json({ error: 'Unauthorized: You do not own the record you are trying to update' }, { status: 403 });
           }
         }
