@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { getMultiTicketPassHtml, getProducerSaleNotificationHtml } from '@/lib/quiz/emailTemplates';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -14,6 +15,74 @@ const supabaseServer = (supabaseUrl && supabaseServiceKey)
       }
     })
   : null;
+
+async function dispatchDirectEmail({ to, subject, html }: { to: string; subject: string; html: string }): Promise<boolean> {
+  const brevoApiKey = process.env.BREVO_API_KEY;
+  if (brevoApiKey) {
+    try {
+      const textAlternative = html
+        .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoApiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: {
+            email: 'notifications@curtaincall.com.ng',
+            name: 'Curtain Call'
+          },
+          to: [{ email: to }],
+          subject,
+          htmlContent: html,
+          textContent: textAlternative,
+        }),
+      });
+
+      if (res.ok) {
+        console.log(`[Paystack Webhook] Successfully delivered email to ${to} via Brevo API`);
+        return true;
+      }
+      const errBody = await res.json().catch(() => ({}));
+      console.warn(`[Paystack Webhook] Brevo API error for ${to}:`, errBody);
+    } catch (brevoErr) {
+      console.warn(`[Paystack Webhook] Direct Brevo dispatch threw:`, brevoErr);
+    }
+  }
+
+  // Fallback to Resend if key exists
+  const resendApiKey = process.env.RESEND_API_KEY;
+  if (resendApiKey && resendApiKey !== 're_your_resend_api_key_here') {
+    try {
+      const resendRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: 'Curtain Call <notifications@curtaincall.com.ng>',
+          to: [to],
+          subject,
+          html,
+        }),
+      });
+      if (resendRes.ok) {
+        console.log(`[Paystack Webhook] Successfully delivered email to ${to} via Resend API`);
+        return true;
+      }
+    } catch (resendErr) {
+      console.warn(`[Paystack Webhook] Resend fallback dispatch threw:`, resendErr);
+    }
+  }
+
+  return false;
+}
 
 function parsePaystackMetadata(metadata: any): any {
   if (!metadata) return {};
@@ -403,115 +472,52 @@ export async function POST(req: Request) {
           ? `Your Curtain Call Admission Pass: ${productionTitle}`
           : `Your Shared Curtain Call Admission Pass: ${productionTitle}`;
 
-        const ticketRows = tixToMail.map((t, idx) => `
-          <tr style="border-top: 1px dashed #D4C4C7;">
-            <td style="padding: 10px 0; color: #555555; font-size: 14px;">Pass #${idx + 1} (${t.tier})</td>
-            <td style="padding: 10px 0; text-align: right; font-family: monospace; font-size: 16px; font-weight: bold; color: #1C7C54;">${t.gate_pass}</td>
-          </tr>
-        `).join('');
-
-        const htmlContent = `
-          <!DOCTYPE html>
-          <html>
-          <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          </head>
-          <body style="margin:0; padding:0; background-color:#FFFFFF; font-family:Arial, sans-serif;">
-            <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#FFFFFF;">
-              <tr>
-                <td align="center" style="padding-clip:40px 20px;">
-                  <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px; width:100%;">
-                    <tr>
-                      <td align="center" style="padding-bottom:20px; border-bottom:1px solid #8B1C31;">
-                        <div style="font-family:Georgia, serif; font-size:32px; font-weight:bold; color:#8B1C31; letter-spacing:1px;">Curtain Call</div>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style="padding:40px 0;">
-                        <h1 style="margin:0 0 20px 0; font-family:Georgia, serif; font-size:24px; color:#1A1A1A; line-height:1.3; font-weight:bold; text-align:center;">${productionTitle} Admission Pass</h1>
-                        <div style="width:40px; height:2px; background-color:#8B1C31; margin:0 auto 20px auto;"></div>
-                        <p style="margin:0 0 30px 0; font-family:Arial, sans-serif; font-size:16px; color:#555555; line-height:1.6; text-align:center;">
-                          ${isPrimaryBuyer 
-                            ? 'Your seats have been reserved. Present the digital passes at the gates.' 
-                            : `A ticket pass for <strong>${productionTitle}</strong> has been shared with you by <strong>${buyerFirstName} ${buyerLastName}</strong> (${email}).`
-                          }
-                        </p>
-
-                        <div style="background-color:#FDF5F6; border:1px solid #E5D5D8; border-radius:12px; padding:30px; margin:0 0 30px 0;">
-                          <p style="margin:0 0 8px 0; font-family:Arial, sans-serif; font-size:12px; font-weight:bold; color:#8B1C31; letter-spacing:1px; text-transform:uppercase;">Admit ${tixToMail.length} Person(s)</p>
-                          <h2 style="margin:0 0 20px 0; font-family:Georgia, serif; font-size:28px; color:#1A1A1A;">${productionTitle}</h2>
-                          
-                          <div style="border-top:1px dashed #D4C4C7; margin:20px 0;"></div>
-                          
-                          <table width="100%" cellpadding="0" cellspacing="0" style="font-family:Arial, sans-serif; font-size:14px; color:#1A1A1A; line-height:1.6;">
-                            <tr><td width="100" style="padding-bottom:12px; color:#555555; text-transform:uppercase; font-size:12px; letter-spacing:0.5px;">Event Date</td><td style="padding-bottom:12px; text-align:right; font-weight:bold;">${showDateFormatted}</td></tr>
-                            <tr><td style="padding-bottom:12px; color:#555555; text-transform:uppercase; font-size:12px; letter-spacing:0.5px;">Venue</td><td style="padding-bottom:12px; text-align:right; font-weight:bold;">${venue}</td></tr>
-                            <tr><td style="color:#555555; text-transform:uppercase; font-size:12px; letter-spacing:0.5px;">Total Paid</td><td style="text-align:right; font-weight:bold;">₦${amount.toLocaleString()}</td></tr>
-                          </table>
-                          
-                          <div style="border-top:1px dashed #D4C4C7; margin:20px 0;"></div>
-                          
-                          <p style="margin:0 0 15px 0; font-family:Arial, sans-serif; font-size:13px; font-weight:bold; color:#1A1A1A; letter-spacing:0.5px;">ADMISSIONS GATE PASSES:</p>
-                          <table width="100%" cellpadding="0" cellspacing="0" style="font-family:Arial, sans-serif; font-size:15px; color:#1A1A1A;">
-                            ${ticketRows}
-                          </table>
-                        </div>
-
-                        <p style="margin:0 0 20px 0; font-family:Arial, sans-serif; font-size:15px; color:#555555; line-height:1.6; text-align:center;">Don't forget to mark your calendar! The play is scheduled to take place at <strong>${venue}</strong> on <strong>${showDateFormatted}</strong>. We recommend arriving 30 minutes before the curtains rise.</p>
-
-                        <table cellpadding="0" cellspacing="0" width="100%" style="margin-top:40px;">
-                          <tr>
-                            <td align="center">
-                              <a href="https://curtaincall.com.ng/profile" style="display:inline-block; background-color:#8B1C31; color:#FFFFFF; font-family:Arial, sans-serif; font-size:16px; font-weight:bold; text-decoration:none; padding:16px 40px; border-radius:4px;">View Your Tickets</a>
-                            </td>
-                          </tr>
-                        </table>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td align="center" style="padding-top:30px; border-top:1px solid #8B1C31;">
-                        <p style="margin:0 0 12px 0; font-family:Georgia, serif; font-size:14px; color:#555555; font-style:italic;">Documenting Nigerian Theatre and its Creators.</p>
-                        <p style="margin:0; font-family:Arial, sans-serif; font-size:12px; color:#888888;">
-                          <a href="https://curtaincall.com.ng" style="color:#888888; text-decoration:underline;">curtaincall.com.ng</a>
-                        </p>
-                      </td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-            </table>
-          </body>
-          </html>
-        `;
+        const htmlContent = getMultiTicketPassHtml({
+          productionTitle,
+          tickets: tixToMail.map(t => ({ tier: t.tier, gate_pass: t.gate_pass, name: t.name })),
+          venue,
+          showDateFormatted,
+          totalAmount: amount,
+          isPrimaryBuyer,
+          buyerName: `${buyerFirstName} ${buyerLastName}`.trim(),
+          buyerEmail: email
+        });
 
         try {
-          const origin = req.url.split('/api/')[0];
-          await fetch(`${origin}/api/send-email`, {
-            method: 'POST',
-            headers: { 
-              'Content-Type': 'application/json',
-              'x-admin-secret': process.env.ADMIN_SECRET || process.env.CRON_SECRET || ''
-            },
-            body: JSON.stringify({ to: recipientEmail, subject, html: htmlContent })
-          });
-          console.log(`[Paystack Webhook] Admission email sent to ${recipientEmail}`);
-
-          // Also notify the producer/creator of the ticket sale (only for primary buyer to prevent duplicate notifications)
-          if (producerEmail && isPrimaryBuyer) {
-            const prodTiersStr = ticketsToInsert.map(t => t.tier).join(', ');
-            const prodSubject = `Ticket Purchased: ${productionTitle} 🎭`;
-            const prodHtml = getProducerNotificationHtml(productionTitle, email, ticketsToInsert.length, prodTiersStr, amount);
-            
+          const sent = await dispatchDirectEmail({ to: recipientEmail, subject, html: htmlContent });
+          if (!sent) {
+            // Fallback loopback fetch if direct Brevo/Resend dispatch was not possible
+            const origin = req.url.split('/api/')[0];
             await fetch(`${origin}/api/send-email`, {
               method: 'POST',
               headers: { 
                 'Content-Type': 'application/json',
                 'x-admin-secret': process.env.ADMIN_SECRET || process.env.CRON_SECRET || ''
               },
-              body: JSON.stringify({ to: producerEmail, subject: prodSubject, html: prodHtml })
+              body: JSON.stringify({ to: recipientEmail, subject, html: htmlContent })
             });
-            console.log(`[Paystack Webhook] Producer sale notification email sent to ${producerEmail}`);
+          }
+          console.log(`[Paystack Webhook] Admission pass email dispatched to ${recipientEmail}`);
+
+          // Also notify the producer/creator of the ticket sale (only once for primary buyer)
+          if (producerEmail && isPrimaryBuyer) {
+            const prodTiersStr = ticketsToInsert.map(t => t.tier).join(', ');
+            const prodSubject = `Ticket Purchased: ${productionTitle} 🎭`;
+            const prodHtml = getProducerSaleNotificationHtml(productionTitle, email, ticketsToInsert.length, prodTiersStr, amount);
+            
+            const prodSent = await dispatchDirectEmail({ to: producerEmail, subject: prodSubject, html: prodHtml });
+            if (!prodSent) {
+              const origin = req.url.split('/api/')[0];
+              await fetch(`${origin}/api/send-email`, {
+                method: 'POST',
+                headers: { 
+                  'Content-Type': 'application/json',
+                  'x-admin-secret': process.env.ADMIN_SECRET || process.env.CRON_SECRET || ''
+                },
+                body: JSON.stringify({ to: producerEmail, subject: prodSubject, html: prodHtml })
+              });
+            }
+            console.log(`[Paystack Webhook] Producer sale notification dispatched to ${producerEmail}`);
           }
         } catch (mailErr) {
           console.error('[Paystack Webhook] Failed to send confirmation emails:', mailErr);

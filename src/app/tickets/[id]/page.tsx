@@ -9,6 +9,7 @@ import { notFound, useRouter } from 'next/navigation';
 import { ArrowLeft, Ticket as TicketIcon, Mail, CheckCircle2, QrCode, Calendar, MapPin, Clock, Info, Loader2, Plus, Minus, CreditCard, Users, UserCircle, ChevronRight, Check } from 'lucide-react';
 import { PaystackButton } from '@/components/payments/PaystackButton';
 import { useAuth } from '@/lib/AuthContext';
+import { getMultiTicketPassHtml } from '@/lib/quiz/emailTemplates';
 
 function generateQRCodeSVG(text: string) {
   // ... (Keep existing implementation)
@@ -340,6 +341,49 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
         globalTicketIndex++;
       }
     });
+
+    // Immediately dispatch admission passes to buyer and attendees
+    if (production && purchasedTickets.length > 0) {
+      try {
+        const showDateFormatted = production.showDate 
+          ? new Date(production.showDate).toLocaleDateString('en-NG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+          : 'Scheduled Date';
+        
+        const ticketsByRecipient: Record<string, typeof purchasedTickets> = {};
+        purchasedTickets.forEach(t => {
+          const mail = (t.email || buyerEmail).toLowerCase();
+          if (!ticketsByRecipient[mail]) ticketsByRecipient[mail] = [];
+          ticketsByRecipient[mail].push(t);
+        });
+
+        for (const [recipientEmail, tix] of Object.entries(ticketsByRecipient)) {
+          const isPrimaryBuyer = recipientEmail.toLowerCase() === buyerEmail.toLowerCase();
+          const tixToMail = (isPrimaryBuyer && sendToOthers) ? purchasedTickets : tix;
+          const subject = isPrimaryBuyer 
+            ? `Your Curtain Call Admission Pass: ${production.title}`
+            : `Your Shared Curtain Call Admission Pass: ${production.title}`;
+
+          const html = getMultiTicketPassHtml({
+            productionTitle: production.title,
+            tickets: tixToMail.map(t => ({ tier: t.tier, gate_pass: t.gatePass, name: t.name })),
+            venue: production.venue,
+            showDateFormatted,
+            totalAmount,
+            isPrimaryBuyer,
+            buyerName: `${firstName} ${lastName}`.trim(),
+            buyerEmail
+          });
+
+          fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: recipientEmail, subject, html })
+          }).catch(err => console.error('[Client Checkout] Error sending pass email:', err));
+        }
+      } catch (e) {
+        console.error('[Client Checkout] Error preparing admission emails:', e);
+      }
+    }
 
     setSuccessData({
       reference,

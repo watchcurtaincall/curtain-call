@@ -785,11 +785,19 @@ export const ClientDB = {
     } else {
       list = JSON.parse(stored);
     }
+    const seenSlugs = new Set<string>();
     const mapped = list.map((p: any) => {
-      // Dynamic Sanitizer: Ensure all plays always have a valid, clean SEO slug
-      if (!p.slug) {
-        p.slug = generateSlug(p.title);
+      // Dynamic Sanitizer: Ensure all plays always have a valid, unique clean SEO slug
+      let baseSlug = p.slug || generateSlug(p.title);
+      if (seenSlugs.has(baseSlug.toLowerCase())) {
+        let counter = 2;
+        while (seenSlugs.has(`${baseSlug.toLowerCase()}-${counter}`)) {
+          counter++;
+        }
+        baseSlug = `${baseSlug}-${counter}`;
       }
+      seenSlugs.add(baseSlug.toLowerCase());
+      p.slug = baseSlug;
 
       // Dynamic Sanitizer: Recalculate status dynamically based on showDate
       p.status = calculateDynamicStatus(p.showDate, p.status);
@@ -851,13 +859,7 @@ export const ClientDB = {
       updated = [...productions];
       updated[index] = production;
     } else {
-      const duplicateIndex = productions.findIndex(p => p.title.toLowerCase() === production.title.toLowerCase());
-      if (duplicateIndex !== -1) {
-        updated = [...productions];
-        updated[duplicateIndex] = production;
-      } else {
-        updated = [...productions, production];
-      }
+      updated = [...productions, production];
     }
     localStorage.setItem(PRODUCTIONS_KEY, JSON.stringify(updated));
 

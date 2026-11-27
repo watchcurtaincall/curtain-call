@@ -17,8 +17,13 @@ export async function POST(request: Request) {
     }
 
     const isVerificationEmail = subject === 'Confirm Your Curtain Call Account 🎭';
+    const isTicketTransactionalEmail = 
+      subject.includes('Admission Pass') || 
+      subject.includes('Ticket Purchased') || 
+      subject.includes('New Ticket Sale') ||
+      subject.includes('Ticket');
 
-    if (!verifiedUser && !isAdmin && !isVerificationEmail) {
+    if (!verifiedUser && !isAdmin && !isVerificationEmail && !isTicketTransactionalEmail) {
       return NextResponse.json({ error: 'Unauthorized: Session missing or invalid' }, { status: 401 });
     }
 
