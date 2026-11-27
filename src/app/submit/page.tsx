@@ -241,6 +241,24 @@ export default function SubmitPortalPage() {
       </div>
     `;
     await ClientDB.sendEmail(email, `Submission Received: "${itemName}" 🎭`, html);
+
+    // Also notify admin of the new submission
+    const adminHtml = `
+      <div style="font-family: Arial, sans-serif; padding: 25px; color: #1a1a1a; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px;">
+        <h2 style="color: #8B1C31; font-family: Georgia, serif; font-size: 20px; margin-top: 0;">New Submission Pending Curation Review 🎭</h2>
+        <p style="color: #4b5563; font-size: 14px; line-height: 1.6;">
+          A new entry has been submitted to Curtain Call and requires your curatorial evaluation:
+        </p>
+        <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 20px 0;">
+          <p style="margin: 0 0 8px 0; font-size: 14px;"><b>Item:</b> ${itemName}</p>
+          <p style="margin: 0; font-size: 14px;"><b>Submitter Email:</b> ${email}</p>
+        </div>
+        <div style="text-align: center; margin-top: 20px;">
+          <a href="https://curtaincall.com.ng/admin" style="display: inline-block; background-color: #8B1C31; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;">Open Admin Dashboard</a>
+        </div>
+      </div>
+    `;
+    ClientDB.sendEmail('watchcurtaincall@gmail.com', `New Submission Pending Review: ${itemName} 🎭`, adminHtml).catch(console.error);
   };
 
   const handleMakerSubmit = (e: React.FormEvent) => {

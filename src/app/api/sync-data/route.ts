@@ -539,40 +539,144 @@ export async function DELETE(request: Request) {
   }
 }
 
+async function dispatchAdminEmailDirect({ to, subject, html }: { to: string; subject: string; html: string }): Promise<boolean> {
+  const brevoApiKey = process.env.BREVO_API_KEY;
+  if (brevoApiKey) {
+    try {
+      const textAlternative = html
+        .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoApiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { email: 'notifications@curtaincall.com.ng', name: 'Curtain Call Platform' },
+          to: [{ email: to }],
+          subject,
+          htmlContent: html,
+          textContent: textAlternative,
+        }),
+      });
+
+      if (res.ok) {
+        console.log(`[API Sync Data] Admin email successfully sent via Brevo to ${to}`);
+        return true;
+      }
+      const err = await res.json().catch(() => ({}));
+      console.warn(`[API Sync Data] Brevo error sending admin email:`, err);
+    } catch (e) {
+      console.warn('[API Sync Data] Brevo dispatch error:', e);
+    }
+  }
+  return false;
+}
+
 async function notifyAdminOfSubmission(table: string, dbItem: any, origin: string) {
   try {
     const adminSecret = process.env.ADMIN_SECRET || process.env.CRON_SECRET || 'fallback-secret';
     let subject = '';
     let html = '';
+    let notifBody = '';
 
     if (table === 'productions') {
-      if (dbItem.curation_status !== 'Pending' && dbItem.curationStatus !== 'Pending') {
-        return;
-      }
       const title = dbItem.title || 'Untitled Play';
       const submitter = dbItem.submitter_email || dbItem.submitterEmail || 'Unknown Creator';
-      subject = `🎭 New Play Submitted: ${title}`;
-      html = `
-        <div style="font-family: Arial, sans-serif; padding: 20px; color: #1a1a1a;">
-          <h2 style="color: #8B1C31; font-family: Georgia, serif;">New Play Bill Pending Review</h2>
-          <p>A new play has been submitted for curatorial review on Curtain Call:</p>
-          <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-            <tr>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd; font-weight: bold; width: 150px;">Title</td>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd;">${title}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd; font-weight: bold;">Submitter</td>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd;">${submitter}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd; font-weight: bold;">Venue</td>
-              <td style="padding: 8px; border-bottom: 1px solid #ddd;">${dbItem.venue || 'N/A'}</td>
-            </tr>
-          </table>
-          <p>Please log in to the <a href="${origin}/admin" style="color: #8B1C31; font-weight: bold;">Admin Dashboard</a> to approve or decline this submission.</p>
-        </div>
-      `;
+      const isApprovedOrProducer = dbItem.curation_status === 'Approved' || isProducerManagedPlay(dbItem);
+      const isPending = dbItem.curation_status === 'Pending' || dbItem.curationStatus === 'Pending';
+
+      if (!isApprovedOrProducer && !isPending) {
+        return;
+      }
+
+      const showUrl = dbItem.slug ? `${origin}/shows/${dbItem.slug}` : `${origin}/shows/${dbItem.id}`;
+      const venue = dbItem.venue || 'TBD';
+      const showDate = dbItem.show_date || dbItem.showDate || 'Scheduled Date';
+
+      if (isApprovedOrProducer) {
+        subject = `🎭 New Event Created on Curtain Call: ${title}`;
+        notifBody = `New live event "${title}" was created by ${submitter}.`;
+        html = `
+          <div style="font-family: Arial, sans-serif; padding: 25px; color: #1a1a1a; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 20px;">
+              <span style="font-size: 22px; font-weight: bold; color: #dc2626; font-family: serif; letter-spacing: 1px;">CURTAIN CALL</span>
+              <p style="color: #6b7280; font-size: 13px; margin: 4px 0 0 0;">New Production Alert</p>
+            </div>
+            <h2 style="color: #111827; font-size: 20px; margin-top: 0;">A New Event Has Been Created 🎭</h2>
+            <p style="color: #4b5563; font-size: 14px; line-height: 1.6;">
+              A creator has published an event on Curtain Call. It is live and eligible for ticket sales:
+            </p>
+            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 20px 0;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold; width: 130px;">Event Title</td>
+                  <td style="padding: 8px 0; color: #111827; font-weight: bold;">${title}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Creator Email</td>
+                  <td style="padding: 8px 0; color: #111827;">${submitter}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Venue</td>
+                  <td style="padding: 8px 0; color: #111827;">${venue}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Show Date</td>
+                  <td style="padding: 8px 0; color: #111827;">${showDate}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Status</td>
+                  <td style="padding: 8px 0; color: #059669; font-weight: bold;">Live (Direct Published)</td>
+                </tr>
+              </table>
+            </div>
+            <div style="text-align: center; margin-top: 25px;">
+              <a href="${showUrl}" style="background-color: #111827; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: bold; display: inline-block;">View Event Page</a>
+              <a href="${origin}/admin" style="background-color: #f3f4f6; color: #374151; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: bold; display: inline-block; margin-left: 10px;">Admin Dashboard</a>
+            </div>
+          </div>
+        `;
+      } else {
+        subject = `🎭 New Playbill Submitted for Review: ${title}`;
+        notifBody = `New playbill "${title}" was submitted by ${submitter} and is awaiting review.`;
+        html = `
+          <div style="font-family: Arial, sans-serif; padding: 25px; color: #1a1a1a; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 20px;">
+              <span style="font-size: 22px; font-weight: bold; color: #dc2626; font-family: serif; letter-spacing: 1px;">CURTAIN CALL</span>
+              <p style="color: #6b7280; font-size: 13px; margin: 4px 0 0 0;">Curation Queue Alert</p>
+            </div>
+            <h2 style="color: #8B1C31; font-family: Georgia, serif; font-size: 20px; margin-top: 0;">Playbill Pending Curatorial Review</h2>
+            <p style="color: #4b5563; font-size: 14px; line-height: 1.6;">
+              A new play has been submitted for curatorial evaluation on Curtain Call:
+            </p>
+            <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 20px 0;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold; width: 130px;">Title</td>
+                  <td style="padding: 8px 0; color: #111827; font-weight: bold;">${title}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Submitter</td>
+                  <td style="padding: 8px 0; color: #111827;">${submitter}</td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Venue</td>
+                  <td style="padding: 8px 0; color: #111827;">${venue}</td>
+                </tr>
+              </table>
+            </div>
+            <p style="font-size: 14px; color: #4b5563;">Please review this submission in the admin panel to approve or decline:</p>
+            <div style="text-align: center; margin-top: 20px;">
+              <a href="${origin}/admin" style="background-color: #8B1C31; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: bold; display: inline-block;">Open Admin Review</a>
+            </div>
+          </div>
+        `;
+      }
     } else if (table === 'artists') {
       if (dbItem.curation_status !== 'Pending' && dbItem.curationStatus !== 'Pending') {
         return;
@@ -580,6 +684,7 @@ async function notifyAdminOfSubmission(table: string, dbItem: any, origin: strin
       const name = dbItem.name || 'Unnamed Artist';
       const submitter = dbItem.submitter_email || dbItem.submitterEmail || 'Unknown';
       subject = `👤 New Artist Profile Pending: ${name}`;
+      notifBody = `New artist profile "${name}" submitted by ${submitter} is awaiting review.`;
       html = `
         <div style="font-family: Arial, sans-serif; padding: 20px; color: #1a1a1a;">
           <h2 style="color: #8B1C31; font-family: Georgia, serif;">Artist Profile Pending Review</h2>
@@ -608,6 +713,7 @@ async function notifyAdminOfSubmission(table: string, dbItem: any, origin: strin
       const email = dbItem.email || 'Unknown';
       const amount = dbItem.amount || 0;
       subject = `💰 New Withdrawal Request: ₦${amount.toLocaleString()}`;
+      notifBody = `Withdrawal request of ₦${amount.toLocaleString()} from ${email} pending approval.`;
       html = `
         <div style="font-family: Arial, sans-serif; padding: 20px; color: #1a1a1a;">
           <h2 style="color: #8B1C31; font-family: Georgia, serif;">Withdrawal Request Pending Approval</h2>
@@ -633,29 +739,59 @@ async function notifyAdminOfSubmission(table: string, dbItem: any, origin: strin
       return;
     }
 
-    console.log(`[API Sync Data] Sending admin notification email for ${table}: "${subject}"`);
-    await fetch(`${origin}/api/send-email`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-secret': adminSecret
-      },
-      body: JSON.stringify({
-        to: 'watchcurtaincall@gmail.com',
-        subject,
-        html,
-        type: 'transactional'
-      })
-    }).then(async r => {
-      if (!r.ok) {
-        const text = await r.text();
-        console.error(`[API Sync Data] Failed to dispatch admin email for ${table}:`, text);
-      } else {
-        console.log(`[API Sync Data] Admin email successfully sent for ${table}`);
+    // Insert in-app notification in Supabase for admin
+    if (supabaseServer) {
+      try {
+        const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        await supabaseServer.from('notifications').insert({
+          id: notifId,
+          email: 'watchcurtaincall@gmail.com',
+          type: 'system',
+          title: subject,
+          body: notifBody || subject,
+          read: false,
+          time: 'Just now',
+          timestamp: Date.now()
+        });
+      } catch (inAppErr) {
+        console.warn('[API Sync Data] In-app admin notification insertion error:', inAppErr);
       }
-    }).catch(err => {
-      console.error(`[API Sync Data] Exception sending admin email for ${table}:`, err);
+    }
+
+    console.log(`[API Sync Data] Sending admin notification email for ${table}: "${subject}"`);
+    
+    // First attempt direct Brevo dispatch for 100% reliable delivery
+    const directSent = await dispatchAdminEmailDirect({
+      to: 'watchcurtaincall@gmail.com',
+      subject,
+      html
     });
+
+    if (!directSent) {
+      // Fallback to internal API endpoint if Brevo direct failed
+      await fetch(`${origin}/api/send-email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-secret': adminSecret
+        },
+        body: JSON.stringify({
+          to: 'watchcurtaincall@gmail.com',
+          subject,
+          html,
+          type: 'transactional'
+        })
+      }).then(async r => {
+        if (!r.ok) {
+          const text = await r.text();
+          console.error(`[API Sync Data] Failed to dispatch admin email fallback for ${table}:`, text);
+        } else {
+          console.log(`[API Sync Data] Admin email successfully sent via fallback for ${table}`);
+        }
+      }).catch(err => {
+        console.error(`[API Sync Data] Exception sending admin email for ${table}:`, err);
+      });
+    }
   } catch (err) {
     console.error(`[API Sync Data] notifyAdminOfSubmission failed:`, err);
   }

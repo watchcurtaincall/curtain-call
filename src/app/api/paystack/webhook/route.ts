@@ -518,6 +518,26 @@ export async function POST(req: Request) {
               });
             }
             console.log(`[Paystack Webhook] Producer sale notification dispatched to ${producerEmail}`);
+
+            // Insert in-app notification for producer in Supabase
+            if (supabaseServer) {
+              try {
+                const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+                const netNaira = calculateNetFromGross(amount) * 0.95;
+                await supabaseServer.from('notifications').insert({
+                  id: notifId,
+                  email: producerEmail.toLowerCase(),
+                  type: 'ticket_sale',
+                  title: 'New ticket sale 🎟️',
+                  body: `${ticketsToInsert.length} ticket(s) sold for "${productionTitle}". Net: ₦${netNaira.toLocaleString()}`,
+                  read: false,
+                  time: 'Just now',
+                  timestamp: Date.now()
+                });
+              } catch (inAppErr) {
+                console.warn('[Paystack Webhook] In-app creator notification error:', inAppErr);
+              }
+            }
           }
         } catch (mailErr) {
           console.error('[Paystack Webhook] Failed to send confirmation emails:', mailErr);

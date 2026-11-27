@@ -9,7 +9,7 @@ import { notFound, useRouter } from 'next/navigation';
 import { ArrowLeft, Ticket as TicketIcon, Mail, CheckCircle2, QrCode, Calendar, MapPin, Clock, Info, Loader2, Plus, Minus, CreditCard, Users, UserCircle, ChevronRight, Check } from 'lucide-react';
 import { PaystackButton } from '@/components/payments/PaystackButton';
 import { useAuth } from '@/lib/AuthContext';
-import { getMultiTicketPassHtml } from '@/lib/quiz/emailTemplates';
+import { getMultiTicketPassHtml, getProducerSaleNotificationHtml } from '@/lib/quiz/emailTemplates';
 
 function generateQRCodeSVG(text: string) {
   // ... (Keep existing implementation)
@@ -379,6 +379,24 @@ export default function TicketPage({ params }: { params: Promise<{ id: string }>
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ to: recipientEmail, subject, html })
           }).catch(err => console.error('[Client Checkout] Error sending pass email:', err));
+        }
+
+        // Immediately notify creator of the new ticket sale
+        if (production.submitterEmail) {
+          const tiersSummary = purchasedTickets.map(t => t.tier).join(', ');
+          const prodSubject = `Ticket Purchased: ${production.title} 🎭`;
+          const prodHtml = getProducerSaleNotificationHtml(
+            production.title,
+            buyerEmail,
+            purchasedTickets.length,
+            tiersSummary,
+            totalAmount
+          );
+          fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: production.submitterEmail, subject: prodSubject, html: prodHtml })
+          }).catch(err => console.error('[Client Checkout] Error notifying creator of sale:', err));
         }
       } catch (e) {
         console.error('[Client Checkout] Error preparing admission emails:', e);

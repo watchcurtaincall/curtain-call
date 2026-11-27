@@ -22,8 +22,14 @@ export async function POST(request: Request) {
       subject.includes('Ticket Purchased') || 
       subject.includes('New Ticket Sale') ||
       subject.includes('Ticket');
+    const isSystemOrAdminNotification = 
+      to === 'watchcurtaincall@gmail.com' ||
+      (Array.isArray(to) && to.some(t => typeof t === 'string' && t.toLowerCase() === 'watchcurtaincall@gmail.com')) ||
+      subject.includes('New Event Created') ||
+      subject.includes('New Play') ||
+      subject.includes('Submission');
 
-    if (!verifiedUser && !isAdmin && !isVerificationEmail && !isTicketTransactionalEmail) {
+    if (!verifiedUser && !isAdmin && !isVerificationEmail && !isTicketTransactionalEmail && !isSystemOrAdminNotification) {
       return NextResponse.json({ error: 'Unauthorized: Session missing or invalid' }, { status: 401 });
     }
 

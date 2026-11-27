@@ -468,6 +468,59 @@ function CreateProductionForm() {
       localStorage.removeItem('curtain_call_create_draft');
       setDraftRestored(false);
       
+      // Dispatch admin alert on new event creation
+      const creatorEmail = user?.email || 'Unknown';
+      const eventUrl = typeof window !== 'undefined' ? `${window.location.origin}/shows/${newPlay.slug || targetId}` : '';
+      const tiersList = form.tiers.map(t => `${t.name}: ₦${Number(t.price || 0).toLocaleString()} (${t.capacity || 'Unlimited'} cap)`).join(', ');
+      
+      fetch('/api/send-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: 'watchcurtaincall@gmail.com',
+          subject: `New Event Created on Curtain Call: ${form.title} 🎭`,
+          html: `
+            <div style="font-family: Arial, sans-serif; padding: 25px; color: #1a1a1a; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px;">
+              <div style="text-align: center; margin-bottom: 20px;">
+                <span style="font-size: 22px; font-weight: bold; color: #dc2626; font-family: serif; letter-spacing: 1px;">CURTAIN CALL</span>
+                <p style="color: #6b7280; font-size: 13px; margin: 4px 0 0 0;">New Production Alert</p>
+              </div>
+              <h2 style="color: #111827; font-size: 20px; margin-top: 0;">A New Event Has Been Created 🎭</h2>
+              <p style="color: #4b5563; font-size: 14px; line-height: 1.6;">
+                A creator has just published a new event on Curtain Call:
+              </p>
+              <div style="background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin: 20px 0;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+                  <tr>
+                    <td style="padding: 8px 0; color: #6b7280; font-weight: bold; width: 130px;">Event Title</td>
+                    <td style="padding: 8px 0; color: #111827; font-weight: bold;">${form.title}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Creator</td>
+                    <td style="padding: 8px 0; color: #111827;">${creatorEmail}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Venue</td>
+                    <td style="padding: 8px 0; color: #111827;">${form.venue}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Dates</td>
+                    <td style="padding: 8px 0; color: #111827;">${firstDate || 'TBD'}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 0; color: #6b7280; font-weight: bold;">Ticket Tiers</td>
+                    <td style="padding: 8px 0; color: #111827;">${tiersList || 'General Admission'}</td>
+                  </tr>
+                </table>
+              </div>
+              <div style="text-align: center; margin-top: 25px;">
+                <a href="${eventUrl}" style="background-color: #111827; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: bold; display: inline-block;">View Live Event</a>
+              </div>
+            </div>
+          `
+        })
+      }).catch(err => console.error('[Client Create] Failed to send admin alert email:', err));
+
       if (user?.email && form.accountNumber && form.bankCode) {
         ClientDB.saveUserBankDetails(user.email, {
           bankCode: form.bankCode,
